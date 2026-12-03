@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/inthepocket/react-native-service-discovery/compare/v0.3.0...v0.3.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **ci:** always run pod install in the iOS build ([#31](https://github.com/inthepocket/react-native-service-discovery/issues/31)) ([98fcaca](https://github.com/inthepocket/react-native-service-discovery/commit/98fcaca7aec6d5e4ac8ab495a241a5fbe2e04171))
+* **deps:** patch tar vulnerabilities ([33c9a63](https://github.com/inthepocket/react-native-service-discovery/commit/33c9a63857c7f51b037e429a5d7b086cba2c8b2d))
+
 # [0.3.0](https://github.com/inthepocket/react-native-service-discovery/compare/v0.2.14...v0.3.0) (2026-10-15)
 
 
