@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.2](https://github.com/inthepocket/react-native-service-discovery/compare/v0.3.1...v0.3.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** bump cross-spawn to 7.1.2 ([cb664e6](https://github.com/inthepocket/react-native-service-discovery/commit/cb664e6d3d171d77c1fd376ae67084f33e8b4086))
+* **deps:** bump terser, node-forge and addressable ([5e848e4](https://github.com/inthepocket/react-native-service-discovery/commit/5e848e4cc6b1179aac698330347f6cb7a085fe22))
+* **ios:** run mDNSResponder calls off the main thread ([#41](https://github.com/inthepocket/react-native-service-discovery/issues/41)) ([5b537da](https://github.com/inthepocket/react-native-service-discovery/commit/5b537da4b0a709ee73d7903e0deab85582621c60))
+
 ## [0.3.1](https://github.com/inthepocket/react-native-service-discovery/compare/v0.3.0...v0.3.1) (2026-12-03)
 
 
