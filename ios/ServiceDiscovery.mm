@@ -8,6 +8,10 @@
 // Promise blocks of startSearch calls that are waiting for the browser to start, as @[resolve, reject]
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray *> *pendingStarts;
 @property (nonatomic, assign) BOOL hasListeners;
+// Every NSNetServiceBrowser and NSNetService call that makes a synchronous round trip to
+// mDNSResponder (search, resolve, stop) must run on this queue, never on the main queue. A slow
+// mDNSResponder otherwise blocks the UI thread and shows up as a fatal app hang.
+@property (nonatomic, strong) dispatch_queue_t mdnsQueue;
 
 @end
 
@@ -29,6 +33,7 @@ RCT_EXPORT_MODULE()
         _browsers = [NSMutableDictionary dictionary];
         _servicesByType = [NSMutableDictionary dictionary];
         _pendingStarts = [NSMutableDictionary dictionary];
+        _mdnsQueue = dispatch_queue_create("com.inthepocket.servicediscovery.mdns", DISPATCH_QUEUE_SERIAL);
     }
     return self;
 }
@@ -36,13 +41,13 @@ RCT_EXPORT_MODULE()
 - (void)dealloc
 {
     for (NSNetServiceBrowser *browser in self.browsers.allValues) {
-        [browser stop];
         browser.delegate = nil;
+        [self stopOnMdnsQueue:browser];
     }
     for (NSDictionary *services in self.servicesByType.allValues) {
         for (NSNetService *service in services.allValues) {
-            [service stop];
             service.delegate = nil;
+            [self stopOnMdnsQueue:service];
         }
     }
 }
@@ -82,6 +87,9 @@ RCT_EXPORT_METHOD(startSearch:(NSString *)type
     // Create a new NSNetServiceBrowser instance
     NSNetServiceBrowser *browser = [[NSNetServiceBrowser alloc] init];
     browser.delegate = self;
+    // Delegate callbacks must keep arriving on the main thread. A browser that is searched from
+    // mdnsQueue would otherwise schedule itself on that queue's thread, which has no run loop.
+    [browser scheduleInRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
 
     // Store the browser and associated services in dictionaries
     self.browsers[type] = browser;
@@ -91,7 +99,9 @@ RCT_EXPORT_METHOD(startSearch:(NSString *)type
 
     // Start searching for services based on type
     NSString *serviceType = [NSString stringWithFormat:@"_%@._tcp.", type];
-    [browser searchForServicesOfType:serviceType inDomain:@""]; // Intentionally left blank (instead of limiting to "local.")
+    dispatch_async(self.mdnsQueue, ^{
+        [browser searchForServicesOfType:serviceType inDomain:@""]; // Intentionally left blank (instead of limiting to "local.")
+    });
 }
 
 RCT_EXPORT_METHOD(stopSearch:(NSString *)type
@@ -102,17 +112,17 @@ RCT_EXPORT_METHOD(stopSearch:(NSString *)type
     [self settlePendingStartForType:type error:nil];
 
     if (browser) {
-        // Stop the browser and associated services when requested
-        [browser stop];
-
+        // Stop the browser and associated services when requested. Queued behind a pending
+        // search or resolve so a stop never runs before the call it has to undo.
         NSMutableDictionary *services = self.servicesByType[type];
 
         for (NSNetService *service in services.allValues) {
-            [service stop];
             service.delegate = nil;
+            [self stopOnMdnsQueue:service];
         }
 
         browser.delegate = nil;
+        [self stopOnMdnsQueue:browser];
 
         // Remove the browser and associated services from dictionaries
         [services removeAllObjects];
@@ -134,25 +144,31 @@ RCT_EXPORT_METHOD(stopSearch:(NSString *)type
 
 #pragma mark - NSNetServiceBrowserDelegate
 
+// The search starts on mdnsQueue, so callbacks fired from inside it are hopped to the main thread
+// before they touch the dictionaries.
 - (void)netServiceBrowserWillSearch:(NSNetServiceBrowser *)browser
 {
-    [self settlePendingStartForType:[self searchTypeForBrowser:browser] error:nil];
+    [self runOnMainThread:^{
+        [self settlePendingStartForType:[self searchTypeForBrowser:browser] error:nil];
+    }];
 }
 
 - (void)netServiceBrowser:(NSNetServiceBrowser *)browser didNotSearch:(NSDictionary<NSString *, NSNumber *> *)errorDict
 {
-    NSString *type = [self searchTypeForBrowser:browser];
-    if (!type) {
-        return;
-    }
+    [self runOnMainThread:^{
+        NSString *type = [self searchTypeForBrowser:browser];
+        if (!type) {
+            return;
+        }
 
-    browser.delegate = nil;
-    [self.browsers removeObjectForKey:type];
-    [self.servicesByType removeObjectForKey:type];
+        browser.delegate = nil;
+        [self.browsers removeObjectForKey:type];
+        [self.servicesByType removeObjectForKey:type];
 
-    NSInteger code = [errorDict[NSNetServicesErrorCode] integerValue];
-    NSString *message = [NSString stringWithFormat:@"Failed to start searching for %@ (error code %ld)", type, (long)code];
-    [self settlePendingStartForType:type error:[NSError errorWithDomain:NSNetServicesErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: message}]];
+        NSInteger code = [errorDict[NSNetServicesErrorCode] integerValue];
+        NSString *message = [NSString stringWithFormat:@"Failed to start searching for %@ (error code %ld)", type, (long)code];
+        [self settlePendingStartForType:type error:[NSError errorWithDomain:NSNetServicesErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: message}]];
+    }];
 }
 
 // Called when a service is found during the search
@@ -172,7 +188,10 @@ RCT_EXPORT_METHOD(stopSearch:(NSString *)type
         // Add the service to the dictionary and start resolving its details
         services[service.name] = service;
         service.delegate = self;
-        [service resolveWithTimeout:0.0];
+        [service scheduleInRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+        dispatch_async(self.mdnsQueue, ^{
+            [service resolveWithTimeout:0.0];
+        });
     }
 }
 
@@ -184,7 +203,7 @@ RCT_EXPORT_METHOD(stopSearch:(NSString *)type
     }
 
     // Stop resolving
-    [service stop];
+    [self stopOnMdnsQueue:service];
     
     // Use the modified lookup key without the underscore and protocol
     NSString *type = [self typeWithoutUnderscoreAndProtocol:service.type];
@@ -223,17 +242,34 @@ RCT_EXPORT_METHOD(stopSearch:(NSString *)type
 
     // Resolving without a timeout never ends by itself and can report the
     // same service again, so stop once the addresses are known.
-    [service stop];
+    [self stopOnMdnsQueue:service];
 }
 
 // Called when a service could not be resolved
 - (void)netService:(NSNetService *)service didNotResolve:(NSDictionary<NSString *, NSNumber *> *)errorDict
 {
     NSLog(@"[ServiceDiscovery] Could not resolve %@ (error code %@)", service.name, errorDict[NSNetServicesErrorCode]);
-    [service stop];
+    [self stopOnMdnsQueue:service];
 }
 
 #pragma mark - Helpers
+
+// Stops a browser or service on mdnsQueue, behind any search or resolve that is still queued
+- (void)stopOnMdnsQueue:(id)browserOrService
+{
+    dispatch_async(self.mdnsQueue, ^{
+        [browserOrService stop];
+    });
+}
+
+- (void)runOnMainThread:(dispatch_block_t)block
+{
+    if ([NSThread isMainThread]) {
+        block();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), block);
+    }
+}
 
 // Reverse lookup in self.browsers, nil when the browser is no longer tracked
 - (NSString *)searchTypeForBrowser:(NSNetServiceBrowser *)browser

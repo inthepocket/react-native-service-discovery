@@ -119,6 +119,13 @@ We use [TypeScript](https://www.typescriptlang.org/) for type checking, [ESLint]
 
 Our pre-commit hooks verify that the linter and tests pass when committing.
 
+### iOS threading
+
+The module's `methodQueue` is the main queue.
+`NSNetServiceBrowser` and `NSNetService` calls that talk to mDNSResponder (`searchForServicesOfType:`, `resolveWithTimeout:`, `stop`) block until it answers.
+Run them on `mdnsQueue` in `ios/ServiceDiscovery.mm`, never on the main thread, or the app shows a fatal app hang.
+Browsers and services are scheduled on the main run loop, so delegate callbacks arrive on the main thread.
+
 ### Publishing to npm
 
 We use [release-it](https://github.com/release-it/release-it) to make it easier to publish new versions. It handles common tasks like bumping version based on semver, creating tags and releases etc.
