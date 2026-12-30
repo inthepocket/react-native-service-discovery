@@ -12568,9 +12568,9 @@ __metadata:
   linkType: hard
 
 "tar@npm:>=8.0.0 <9.0.0":
-  version: 8.1.9
-  resolution: "tar@npm:8.1.9"
-  checksum: 67af2e3e637026df3e72fd5382d2025fa63b627906855086f8572fd71e549233819dd1fe4f5464f67e8ebe60509cf749e4cf6e73bac76c33a2809cd2a823e2d9
+  version: 8.0.4
+  resolution: "tar@npm:8.0.4"
+  checksum: 562b315a54fc0d121728c599eb4b885f582fb003ac6685edf89ea373df26a6cac879ca3d9a6a630211dd4683b09857c6c809c85736dc864974d83e3480d2140c
   languageName: node
   linkType: hard
 
